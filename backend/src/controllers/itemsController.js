@@ -42,4 +42,69 @@ async function createItem(req, res) {
   }
 }
 
-module.exports = { createItem };
+async function listItems(req, res) {
+  const { type, status } = req.query;
+  const conditions = [];
+  const values = [];
+
+  if (type) {
+    if (!VALID_TYPES.includes(type)) {
+      return res.status(400).json({ error: "type must be 'lost' or 'found'" });
+    }
+    values.push(type);
+    conditions.push(`i.type = $${values.length}`);
+  }
+  if (status) {
+    if (!['open', 'claimed', 'returned'].includes(status)) {
+      return res.status(400).json({ error: 'invalid status' });
+    }
+    values.push(status);
+    conditions.push(`i.status = $${values.length}`);
+  }
+
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+
+  try {
+    const result = await pool.query(
+      `SELECT i.id, i.type, i.title, i.description, i.category, i.location,
+              i.date_event, i.image_url, i.status, i.created_at,
+              u.name AS posted_by
+       FROM items i
+       JOIN users u ON u.id = i.user_id
+       ${where}
+       ORDER BY i.created_at DESC`,
+      values
+    );
+    return res.json({ items: result.rows });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function getItem(req, res) {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) {
+    return res.status(400).json({ error: 'Invalid item id' });
+  }
+
+  try {
+    const result = await pool.query(
+      `SELECT i.id, i.type, i.title, i.description, i.category, i.location,
+              i.date_event, i.image_url, i.status, i.created_at,
+              i.user_id, u.name AS posted_by
+       FROM items i
+       JOIN users u ON u.id = i.user_id
+       WHERE i.id = $1`,
+      [id]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Item not found' });
+    }
+    return res.json({ item: result.rows[0] });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+}
+module.exports = { createItem, listItems, getItem };
