@@ -1,4 +1,7 @@
+const fs = require('fs');
+const path = require('path');
 const pool = require('../db');
+const { UPLOAD_DIR } = require('../middleware/upload');
 
 const VALID_TYPES = ['lost', 'found'];
 
@@ -107,4 +110,52 @@ async function getItem(req, res) {
     return res.status(500).json({ error: 'Internal server error' });
   }
 }
-module.exports = { createItem, listItems, getItem };
+
+function removeFile(filePath) {
+  fs.unlink(filePath, () => {});
+}
+
+async function uploadItemImage(req, res) {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) {
+    if (req.file) removeFile(req.file.path);
+    return res.status(400).json({ error: 'Invalid item id' });
+  }
+  if (!req.file) {
+    return res.status(400).json({ error: "image file is required (field name 'image')" });
+  }
+
+  try {
+    const existing = await pool.query(
+      'SELECT user_id, image_url FROM items WHERE id = $1',
+      [id]
+    );
+    if (existing.rows.length === 0) {
+      removeFile(req.file.path);
+      return res.status(404).json({ error: 'Item not found' });
+    }
+    if (existing.rows[0].user_id !== req.user.id && req.user.role !== 'admin') {
+      removeFile(req.file.path);
+      return res.status(403).json({ error: 'You can only edit your own items' });
+    }
+
+    const imageUrl = `/uploads/${req.file.filename}`;
+    const result = await pool.query(
+      `UPDATE items SET image_url = $1 WHERE id = $2
+       RETURNING id, user_id, type, title, image_url, status`,
+      [imageUrl, id]
+    );
+
+    // លុបរូបចាស់ (បើមាន)
+    const old = existing.rows[0].image_url;
+    if (old) removeFile(path.join(UPLOAD_DIR, path.basename(old)));
+
+    return res.json({ item: result.rows[0] });
+  } catch (err) {
+    removeFile(req.file.path);
+    console.error(err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+module.exports = { createItem, listItems, getItem, uploadItemImage };

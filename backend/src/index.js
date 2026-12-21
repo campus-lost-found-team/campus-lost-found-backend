@@ -3,6 +3,7 @@ const express = require('express');
 const pool = require('./db');
 const authRoutes = require('./routes/auth');
 const itemRoutes = require('./routes/items');
+const { UPLOAD_DIR } = require('./middleware/upload');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -11,6 +12,7 @@ app.use(express.json());
 
 app.use('/api/auth', authRoutes);
 app.use('/api/items', itemRoutes);
+app.use('/uploads', express.static(UPLOAD_DIR));
 
 app.get('/health', async (req, res) => {
   try {
