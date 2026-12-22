@@ -15,6 +15,11 @@ function parseId(req) {
   return Number.isInteger(id) && id >= 1 ? id : null;
 }
 
+function escapeLike(text) {
+  // ការពារតួ % និង _ ដែលអ្នកប្រើវាយ កុំឱ្យក្លាយជា wildcard
+  return text.replace(/[\\%_]/g, '\\$&');
+}
+
 async function createItem(req, res) {
   const { type, title, description, category, location, date_event } = req.body || {};
 
@@ -55,7 +60,7 @@ async function createItem(req, res) {
 }
 
 async function listItems(req, res) {
-  const { type, status } = req.query;
+  const { type, status, q, category, location, from, to } = req.query;
   const conditions = [];
   const values = [];
 
@@ -73,10 +78,48 @@ async function listItems(req, res) {
     values.push(status);
     conditions.push(`i.status = $${values.length}`);
   }
+  if (q && typeof q === 'string' && q.trim()) {
+    values.push(`%${escapeLike(q.trim())}%`);
+    const n = values.length;
+    conditions.push(
+      `(i.title ILIKE $${n} OR i.description ILIKE $${n} OR i.location ILIKE $${n})`
+    );
+  }
+  if (category && typeof category === 'string' && category.trim()) {
+    values.push(`%${escapeLike(category.trim())}%`);
+    conditions.push(`i.category ILIKE $${values.length}`);
+  }
+  if (location && typeof location === 'string' && location.trim()) {
+    values.push(`%${escapeLike(location.trim())}%`);
+    conditions.push(`i.location ILIKE $${values.length}`);
+  }
+  if (from) {
+    if (Number.isNaN(Date.parse(from))) {
+      return res.status(400).json({ error: 'from must be a valid date (YYYY-MM-DD)' });
+    }
+    values.push(from);
+    conditions.push(`i.date_event >= $${values.length}`);
+  }
+  if (to) {
+    if (Number.isNaN(Date.parse(to))) {
+      return res.status(400).json({ error: 'to must be a valid date (YYYY-MM-DD)' });
+    }
+    values.push(to);
+    conditions.push(`i.date_event <= $${values.length}`);
+  }
+
+  const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 100);
+  const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+  const offset = (page - 1) * limit;
 
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
   try {
+    const total = await pool.query(
+      `SELECT COUNT(*)::int AS count FROM items i ${where}`,
+      values
+    );
+
     const result = await pool.query(
       `SELECT i.id, i.type, i.title, i.description, i.category, i.location,
               i.date_event, i.image_url, i.status, i.created_at,
@@ -84,10 +127,17 @@ async function listItems(req, res) {
        FROM items i
        JOIN users u ON u.id = i.user_id
        ${where}
-       ORDER BY i.created_at DESC`,
-      values
+       ORDER BY i.created_at DESC
+       LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
+      [...values, limit, offset]
     );
-    return res.json({ items: result.rows });
+
+    return res.json({
+      items: result.rows,
+      page,
+      limit,
+      total: total.rows[0].count,
+    });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: 'Internal server error' });
