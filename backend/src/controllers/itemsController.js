@@ -4,6 +4,16 @@ const pool = require('../db');
 const { UPLOAD_DIR } = require('../middleware/upload');
 
 const VALID_TYPES = ['lost', 'found'];
+const VALID_STATUS = ['open', 'claimed', 'returned'];
+
+function removeFile(filePath) {
+  fs.unlink(filePath, () => {});
+}
+
+function parseId(req) {
+  const id = Number(req.params.id);
+  return Number.isInteger(id) && id >= 1 ? id : null;
+}
 
 async function createItem(req, res) {
   const { type, title, description, category, location, date_event } = req.body || {};
@@ -37,7 +47,6 @@ async function createItem(req, res) {
         date_event || null,
       ]
     );
-
     return res.status(201).json({ item: result.rows[0] });
   } catch (err) {
     console.error(err);
@@ -58,7 +67,7 @@ async function listItems(req, res) {
     conditions.push(`i.type = $${values.length}`);
   }
   if (status) {
-    if (!['open', 'claimed', 'returned'].includes(status)) {
+    if (!VALID_STATUS.includes(status)) {
       return res.status(400).json({ error: 'invalid status' });
     }
     values.push(status);
@@ -86,10 +95,8 @@ async function listItems(req, res) {
 }
 
 async function getItem(req, res) {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id < 1) {
-    return res.status(400).json({ error: 'Invalid item id' });
-  }
+  const id = parseId(req);
+  if (!id) return res.status(400).json({ error: 'Invalid item id' });
 
   try {
     const result = await pool.query(
@@ -111,13 +118,97 @@ async function getItem(req, res) {
   }
 }
 
-function removeFile(filePath) {
-  fs.unlink(filePath, () => {});
+async function updateItem(req, res) {
+  const id = parseId(req);
+  if (!id) return res.status(400).json({ error: 'Invalid item id' });
+
+  const { type, title, description, category, location, date_event, status } = req.body || {};
+
+  if (type !== undefined && !VALID_TYPES.includes(type)) {
+    return res.status(400).json({ error: "type must be 'lost' or 'found'" });
+  }
+  if (title !== undefined && (typeof title !== 'string' || title.trim().length === 0 || title.length > 150)) {
+    return res.status(400).json({ error: 'title must be 1-150 characters' });
+  }
+  if (status !== undefined && !VALID_STATUS.includes(status)) {
+    return res.status(400).json({ error: 'invalid status' });
+  }
+  if (date_event && Number.isNaN(Date.parse(date_event))) {
+    return res.status(400).json({ error: 'date_event must be a valid date (YYYY-MM-DD)' });
+  }
+
+  try {
+    const existing = await pool.query('SELECT user_id FROM items WHERE id = $1', [id]);
+    if (existing.rows.length === 0) {
+      return res.status(404).json({ error: 'Item not found' });
+    }
+    if (existing.rows[0].user_id !== req.user.id && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'You can only edit your own items' });
+    }
+
+    // COALESCE: field ដែលមិនផ្ញើមក រក្សាតម្លៃចាស់
+    const result = await pool.query(
+      `UPDATE items SET
+         type = COALESCE($1, type),
+         title = COALESCE($2, title),
+         description = COALESCE($3, description),
+         category = COALESCE($4, category),
+         location = COALESCE($5, location),
+         date_event = COALESCE($6, date_event),
+         status = COALESCE($7, status)
+       WHERE id = $8
+       RETURNING id, user_id, type, title, description, category, location,
+                 date_event, image_url, status, created_at`,
+      [
+        type ?? null,
+        title ? title.trim() : null,
+        description ?? null,
+        category ?? null,
+        location ?? null,
+        date_event ?? null,
+        status ?? null,
+        id,
+      ]
+    );
+    return res.json({ item: result.rows[0] });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+async function deleteItem(req, res) {
+  const id = parseId(req);
+  if (!id) return res.status(400).json({ error: 'Invalid item id' });
+
+  try {
+    const existing = await pool.query(
+      'SELECT user_id, image_url FROM items WHERE id = $1',
+      [id]
+    );
+    if (existing.rows.length === 0) {
+      return res.status(404).json({ error: 'Item not found' });
+    }
+    if (existing.rows[0].user_id !== req.user.id && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'You can only delete your own items' });
+    }
+
+    await pool.query('DELETE FROM items WHERE id = $1', [id]);
+
+    // លុបរូបពី disk ផងដែរ
+    const img = existing.rows[0].image_url;
+    if (img) removeFile(path.join(UPLOAD_DIR, path.basename(img)));
+
+    return res.status(204).send();
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
 }
 
 async function uploadItemImage(req, res) {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id < 1) {
+  const id = parseId(req);
+  if (!id) {
     if (req.file) removeFile(req.file.path);
     return res.status(400).json({ error: 'Invalid item id' });
   }
@@ -146,7 +237,6 @@ async function uploadItemImage(req, res) {
       [imageUrl, id]
     );
 
-    // លុបរូបចាស់ (បើមាន)
     const old = existing.rows[0].image_url;
     if (old) removeFile(path.join(UPLOAD_DIR, path.basename(old)));
 
@@ -158,4 +248,11 @@ async function uploadItemImage(req, res) {
   }
 }
 
-module.exports = { createItem, listItems, getItem, uploadItemImage };
+module.exports = {
+  createItem,
+  listItems,
+  getItem,
+  updateItem,
+  deleteItem,
+  uploadItemImage,
+};
