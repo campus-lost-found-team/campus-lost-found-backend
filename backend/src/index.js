@@ -1,4 +1,5 @@
 require('dotenv').config();
+const claimRoutes = require('./routes/claims');
 const express = require('express');
 const pool = require('./db');
 const authRoutes = require('./routes/auth');
@@ -12,6 +13,7 @@ app.use(express.json());
 
 app.use('/api/auth', authRoutes);
 app.use('/api/items', itemRoutes);
+app.use('/api/claims', claimRoutes);
 app.use('/uploads', express.static(UPLOAD_DIR));
 
 app.get('/health', async (req, res) => {
