@@ -95,4 +95,76 @@ async function myClaims(req, res) {
   }
 }
 
-module.exports = { createClaim, listItemClaims, myClaims };
+async function decideClaim(req, res, decision) {
+  const claimId = parseId(req.params.id);
+  if (!claimId) return res.status(400).json({ error: 'Invalid claim id' });
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const found = await client.query(
+      `SELECT c.id, c.item_id, c.status AS claim_status,
+              i.user_id AS owner_id, i.status AS item_status
+       FROM claims c
+       JOIN items i ON i.id = c.item_id
+       WHERE c.id = $1
+       FOR UPDATE OF c, i`,
+      [claimId]
+    );
+    if (found.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Claim not found' });
+    }
+
+    const row = found.rows[0];
+    if (row.owner_id !== req.user.id && req.user.role !== 'admin') {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'Only the item owner or an admin can decide claims' });
+    }
+    if (row.claim_status !== 'pending') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: `Claim is already ${row.claim_status}` });
+    }
+
+    if (decision === 'approved') {
+      if (row.item_status !== 'open') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'This item is no longer open' });
+      }
+      await client.query(`UPDATE claims SET status = 'approved' WHERE id = $1`, [claimId]);
+      await client.query(`UPDATE items SET status = 'claimed' WHERE id = $1`, [row.item_id]);
+      await client.query(
+        `UPDATE claims SET status = 'rejected'
+         WHERE item_id = $1 AND id <> $2 AND status = 'pending'`,
+        [row.item_id, claimId]
+      );
+    } else {
+      await client.query(`UPDATE claims SET status = 'rejected' WHERE id = $1`, [claimId]);
+    }
+
+    const result = await client.query(
+      `SELECT id, item_id, claimant_id, message, status, created_at
+       FROM claims WHERE id = $1`,
+      [claimId]
+    );
+    await client.query('COMMIT');
+    return res.json({ claim: result.rows[0] });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error(err);
+    return res.status(500).json({ error: 'Internal server error' });
+  } finally {
+    client.release();
+  }
+}
+
+function approveClaim(req, res) {
+  return decideClaim(req, res, 'approved');
+}
+
+function rejectClaim(req, res) {
+  return decideClaim(req, res, 'rejected');
+}
+
+module.exports = { createClaim, listItemClaims, myClaims, approveClaim, rejectClaim };
