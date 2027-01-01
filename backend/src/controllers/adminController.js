@@ -38,7 +38,7 @@ async function dashboard(req, res) {
 // GET /api/admin/users
 async function listUsers(req, res) {
   const { rows } = await pool.query(
-    `SELECT u.id, u.name, u.email, u.role, u.created_at,
+    `SELECT u.id, u.name, u.email, u.role, u.created_at, u.reset_requested_at,
             (SELECT COUNT(*)::int FROM items i WHERE i.user_id = u.id) AS reports
      FROM users u ORDER BY u.created_at DESC, u.id DESC`);
   res.json({ users: rows });

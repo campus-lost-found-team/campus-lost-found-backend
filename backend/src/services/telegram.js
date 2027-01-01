@@ -1,6 +1,8 @@
 // Sends messages to Telegram with plain HTTP requests (no extra library).
 // A Telegram problem must NEVER break the website, so every function here
 // returns true/false and never throws.
+const fs = require('fs');
+const path = require('path');
 const config = require('../config');
 
 const TIMEOUT_MS = 5000;
@@ -15,12 +17,21 @@ const esc = (value = '') => String(value).replace(/&/g, '&amp;').replace(/</g, '
 async function call(method, payload) {
   if (!enabled()) return false;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), payload && payload.photo ? 20000 : TIMEOUT_MS);
   try {
+    let headers = { 'Content-Type': 'application/json' };
+    let body = JSON.stringify(payload || {});
+    // a photo saved on this computer is uploaded to Telegram as a file
+    if (payload && payload.photo && path.isAbsolute(payload.photo)) {
+      headers = {};
+      body = new FormData();
+      Object.entries(payload).forEach(([k, v]) => k !== 'photo' && body.append(k, String(v)));
+      body.append('photo', new Blob([await fs.promises.readFile(payload.photo)]), path.basename(payload.photo));
+    }
     const res = await fetch(`${config.telegram.apiBase}/bot${config.telegram.token}/${method}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload || {}),
+      headers,
+      body,
       signal: controller.signal
     });
     if (!res.ok) {
