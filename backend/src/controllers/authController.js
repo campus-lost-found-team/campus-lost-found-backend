@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const pool = require('../db');
 const config = require('../config');
 const { isText } = require('../utils/validate');
+const { imageUrlFor, removeFile, removeStoredImage } = require('../middleware/upload');
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -56,9 +57,42 @@ async function login(req, res) {
 
 // GET /api/auth/me
 async function me(req, res) {
-  const { rows } = await pool.query('SELECT id, name, email, role, created_at FROM users WHERE id = $1', [req.user.id]);
+  const { rows } = await pool.query('SELECT id, name, email, role, avatar_url, created_at FROM users WHERE id = $1', [req.user.id]);
   if (!rows[0]) return res.status(401).json({ error: 'Your account no longer exists. Please log in again' });
   res.json({ user: rows[0] });
 }
 
-module.exports = { register, login, me };
+// PUT /api/auth/me  (form: name, optional image, optional remove_avatar)
+async function updateMe(req, res) {
+  const { name, remove_avatar } = req.body || {};
+  if (!isText(name, 1, 100)) {
+    if (req.file) removeFile(req.file.path);
+    return res.status(400).json({ error: 'Name is required (1 to 100 characters)' });
+  }
+  const old = (await pool.query('SELECT avatar_url FROM users WHERE id = $1', [req.user.id])).rows[0];
+  if (!old) return res.status(401).json({ error: 'Your account no longer exists. Please log in again' });
+  const avatar = req.file ? imageUrlFor(req.file) : remove_avatar ? null : old.avatar_url;
+  const { rows } = await pool.query(
+    `UPDATE users SET name = $1, avatar_url = $2 WHERE id = $3
+     RETURNING id, name, email, role, avatar_url, created_at`,
+    [name.trim(), avatar, req.user.id]
+  );
+  if (avatar !== old.avatar_url) removeStoredImage(old.avatar_url);
+  res.json({ user: rows[0] });
+}
+
+// PUT /api/auth/password  { current_password, new_password }
+async function changePassword(req, res) {
+  const { current_password: current, new_password: next } = req.body || {};
+  if (typeof next !== 'string' || next.length < 8 || next.length > 72) {
+    return res.status(400).json({ error: 'New password must be 8 to 72 characters' });
+  }
+  const user = (await pool.query('SELECT password_hash FROM users WHERE id = $1', [req.user.id])).rows[0];
+  const ok = user && typeof current === 'string' && (await bcrypt.compare(current, user.password_hash));
+  // 400, not 401: the website would log the person out on a 401
+  if (!ok) return res.status(400).json({ error: 'Current password is incorrect' });
+  await pool.query('UPDATE users SET password_hash = $1 WHERE id = $2', [await bcrypt.hash(next, 10), req.user.id]);
+  res.json({ message: 'Password changed' });
+}
+
+module.exports = { register, login, me, updateMe, changePassword };

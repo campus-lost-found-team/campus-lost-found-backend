@@ -7,7 +7,7 @@ const { isText, isValidDate, isNotInFuture, normalizeCategory, parseId, parsePag
 // The columns every item answer needs
 const ITEM_SELECT = `
   i.id, i.user_id, i.type, i.title, i.description, i.category, i.location,
-  i.date_event, i.image_url, i.status, i.created_at,
+  i.date_event, i.image_url, i.status, i.created_at, i.returned_at,
   u.name AS poster_name,
   EXISTS (SELECT 1 FROM claims c WHERE c.item_id = i.id AND c.status = 'pending') AS has_pending_claim
   FROM items i JOIN users u ON u.id = i.user_id`;
@@ -227,7 +227,7 @@ async function markReturned(req, res) {
     if (!item) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Item not found' }); }
     if (item.status === 'returned') { await client.query('ROLLBACK'); return res.status(409).json({ error: 'This item is already marked as returned' }); }
 
-    await client.query(`UPDATE items SET status = 'returned' WHERE id = $1`, [id]);
+    await client.query(`UPDATE items SET status = 'returned', returned_at = NOW() WHERE id = $1`, [id]);
     const approved = await client.query(`SELECT claimant_id FROM claims WHERE item_id = $1 AND status = 'approved' LIMIT 1`, [id]);
     claimantId = approved.rows[0] ? approved.rows[0].claimant_id : null;
     await client.query('COMMIT');

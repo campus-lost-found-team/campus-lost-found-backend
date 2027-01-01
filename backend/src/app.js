@@ -31,6 +31,7 @@ app.get('/health', async (req, res) => {
   }
 });
 
+app.get('/api/settings', require('./controllers/settingsController').get);
 app.use('/api/meta', require('./routes/meta'));
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/items', require('./routes/items'));

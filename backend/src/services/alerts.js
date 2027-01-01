@@ -15,6 +15,10 @@ const claimsLink = () => `${config.frontendUrl}/admin-claims.html?status=pending
 
 // Telegram can show a photo only if it can open the address from the internet (https)
 function photoUrlFor(item) {
+  if (item.image_url && item.image_url.startsWith('/uploads/') && !config.publicApiUrl.startsWith('https://')) {
+    const file = require('path').join(__dirname, '..', '..', 'uploads', require('path').basename(item.image_url));
+    if (require('fs').existsSync(file)) return file;
+  }
   if (item.image_url && config.publicApiUrl.startsWith('https://')) return config.publicApiUrl + item.image_url;
   return null;
 }
@@ -70,12 +74,14 @@ async function newItem(item, reporter) {
     await logActivity('report', 'New report', `${item.title} (${item.type})`, item.id);
   });
 
-  const label = item.type === 'lost' ? '🔴 LOST' : '🟢 FOUND';
-  const body = `${label}: <b>${esc(item.title)}</b>\n📍 ${esc(item.location)}\n📅 ${esc(item.date_event)}\n🔗 ${itemLink(item.id)}`;
+  const label = item.type === 'lost' ? 'LOST' : 'FOUND';
+  const body = `${label}: <b>${esc(item.title)}</b>\nPlace: ${esc(item.location)}\nDate: ${esc(item.date_event)}\n${itemLink(item.id)}`;
+  const kept = /Kept at: (.+)/.exec(item.description || '');
+  const where = kept ? `\nCollect at: ${esc(kept[1])}` : '';
   const photo = photoUrlFor(item);
   inBackground(item, [
-    telegram.toAdminGroup(`🆕 New report\n${body}`, photo),
-    telegram.toChannel(body, photo)
+    telegram.toAdminGroup(`New report\n${body}${where}`, photo),
+    telegram.toChannel(body + where, photo)
   ]);
 }
 
@@ -102,7 +108,7 @@ async function newClaim({ claim, item, claimantId }) {
 
   // no names and no claim text in Telegram
   inBackground(item, [
-    telegram.toAdminGroup(`📝 New claim to review\n<b>${esc(item.title)}</b>\n🔗 ${claimsLink()}`)
+    telegram.toAdminGroup(`New claim to review\n<b>${esc(item.title)}</b>\n${claimsLink()}`)
   ]);
 }
 
@@ -145,8 +151,7 @@ async function claimDecided({ claim, item, decision, note, adminId, autoRejected
     await logActivity('claim', adminName, `${decision} the claim for ${item.title}`, item.id);
   });
 
-  const icon = decision === 'approved' ? '✅' : '❌';
-  inBackground(item, [telegram.toAdminGroup(`${icon} Claim ${decision}\n<b>${esc(item.title)}</b>`)]);
+  inBackground(item, [telegram.toAdminGroup(`Claim ${decision}\n<b>${esc(item.title)}</b>`)]);
 }
 
 // ---------- 4. the item was given back ----------
@@ -161,7 +166,7 @@ async function itemReturned({ item, adminId, claimantId }) {
     await logActivity('returned', adminName, `marked ${item.title} as returned`, item.id);
   });
 
-  const body = `✅ RETURNED: <b>${esc(item.title)}</b>\n📍 ${esc(item.location)}`;
+  const body = `RETURNED: <b>${esc(item.title)}</b>\nPlace: ${esc(item.location)}`;
   inBackground(item, [telegram.toChannel(body), telegram.toAdminGroup(body)]);
 }
 

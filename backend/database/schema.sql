@@ -103,3 +103,13 @@ CREATE INDEX IF NOT EXISTS idx_activity_created   ON activity_log (created_at DE
 -- One person can have only ONE pending claim on the same item (the database enforces it).
 CREATE UNIQUE INDEX IF NOT EXISTS uniq_pending_claim
   ON claims (item_id, claimant_id) WHERE status = 'pending';
+
+-- profile picture on the Account page
+ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url VARCHAR(255);
+
+-- the day an item was given back
+ALTER TABLE items ADD COLUMN IF NOT EXISTS returned_at TIMESTAMPTZ;
+
+-- website text and lists the admin can change, and password reset requests
+CREATE TABLE IF NOT EXISTS settings (key VARCHAR(40) PRIMARY KEY, value TEXT NOT NULL);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_requested_at TIMESTAMPTZ;
